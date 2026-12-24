@@ -165,6 +165,10 @@ h1{margin:1.5vh 0;font:1000 italic clamp(32px,10 * var(--u),140px)/1 'Arial Blac
 #studioHead .pair button svg{width:1.6em;height:1.6em}
 @media(max-width:622px){#toolbox{gap:0}#toolbox button span{font-size:9px}#measure i{margin:0 4px}}
 
+#optionsEdit button[data-scope]{display:flex;gap:5px;white-space:nowrap;align-items:center;justify-content:center;width:auto;padding:0 10px;border-radius:6px;font:700 clamp(10px,2.84vh,14px) Arial}
+#optionsEdit button[data-scope] svg{height:16px;width:16px}
+#optionsEdit button[data-scope=both][aria-pressed=true]{background:#ffad54;color:#17191c}
+@media(max-width:435px){#optionsEdit button[data-scope]{padding:0 6px}#optionsEdit input{width:59px}}
 #optionsEdit.selected{left:50%;transform:translateX(-50%);padding:4px;background:#101922f9}
 #optionsEdit.selected span{padding:0 11px;white-space:nowrap;color:var(--accent)}
 #optionsEdit.selected button{width:clamp(35px,10vh,48px)}
@@ -397,17 +401,47 @@ void main(){
  else if(m<4.5){
   vec2 p=vP.xz;
   vec3 r=noise(p*.054),g=noise(p*.225);
-  float side=abs(U.x),shell=smoothstep(.58,1.,side);
-  float lane=fract(side*U.y);
-  float tire=1.-smoothstep(.02,.135,abs(abs(lane-.5)-.237));
+  float w=C.x,lat=abs(U.x),side=lat/max(.01,w);
+  float leftEnd=abs(C.y),rightEnd=abs(C.z);
+  float nearEnd=min(leftEnd,rightEnd);
+  bool across=(leftEnd<rightEnd?C.y:C.z)<0.;
+  bool incoming=leftEnd<rightEnd?U.x<0.:U.x>0.;
+  float wide=step(9.67,w);
+  float blend=smoothstep(.0,8.,nearEnd);
+  float shell=smoothstep(.58,1.,side)*blend;
+  float lane=fract(side*(1.+wide));
+  float tire=(1.-smoothstep(.02,.135,abs(abs(lane-.5)-.237)))*blend;
   float crack=smoothstep(.935,1.,1.-abs(2.*fract(r.g*2.55+g.g*.41)-1.));
   float paint=.806+.31*r.g+.135*g.g+.37*(g.r-.5)+.155*(r.b-.5)-.092*tire-.112*shell-.11*crack;
-  b=C*paint;
+  b=vec3(.388,.365,.329)*paint;
   b+=vec3(1.,.811,.543)*(.17+g.g*.124)*pow(d,19.)*(.4+r.g);
   b+=vec3(.171,.146,.084)*pow(f,4.);
-  float leaves=step(.93,g.b)*smoothstep(.65,1.,side);
+  float leaves=step(.93,g.b)*smoothstep(.65,1.,side)*blend;
   b=mix(b,vec3(.63,.365,.147),leaves*.72);
   b*=1.-.315*smoothstep(.32,.57,shell*.41+noise(p*.026).g*.61+g.g*.066);
+  if(abs(w)>.5){
+   float aa=min(.26,.014+.00134*dist);
+   float yellow=0.,white=0.;
+   if(w<0.){
+    white=1.-smoothstep(.105-aa,.105+aa,abs(C.z-.52));
+    if(U.y>0.)yellow=1.-smoothstep(.085-aa,.085+aa,abs(lat-.197));
+   }else if(nearEnd>(across?5.05:0.)){
+    yellow=1.-smoothstep(.085-aa,.085+aa,abs(lat-.197));
+    float edge=1.-smoothstep(.105-aa,.105+aa,abs(lat-w+.52));
+    float laneLine=(1.-smoothstep(.098-aa,.098+aa,abs(lat-.49*w)))*wide;
+    float dash=1.-smoothstep(1.86-aa,1.86+aa,abs(mod(U.y,11.8)-5.9));
+    if(incoming&&across&&nearEnd<15.3)dash=1.;
+    white=max(edge,laneLine*dash);
+   }else if(across){
+    if(nearEnd>.83&&nearEnd<3.37&&lat<w-.52)
+     white=1.-smoothstep(.29-aa,.29+aa,abs(mod(U.x+.55,1.10)-.55));
+    if(incoming&&nearEnd>4.34&&nearEnd<4.92&&lat>.32&&lat<w-.43)white=1.;
+   }
+   float weather=.79+.145*g.r+.055*r.g;
+   b=mix(b,vec3(1.,.739,.227),yellow*weather);
+   b=mix(b,vec3(.942,.93,.85),white*weather);
+  }
+
   float flash=exp(-.16*dot(p-effects.xy,p-effects.xy));
   b+=vec3(.12,.53,.98)*flash*effects.z;
  }else if(m<5.5){
@@ -470,7 +504,7 @@ function threeEngine(T){
   o.gpu=buf;const m=new T.Mesh(g,mat);m.matrixAutoUpdate=false;m.frustumCulled=false;o.mesh=m;scene.add(m)
  }
  return {resize(){renderer.setSize(Math.round(W*ratio*quality),Math.round(H*ratio*quality),false)},draw(){
- camera.position.fromArray(cam.eye);camera.lookAt(...cam.look);camera.aspect=W/H;camera.fov=cam.fov;camera.updateProjectionMatrix();
+ camera.position.fromArray(cam.eye);camera.lookAt(...cam.look);camera.aspect=W/H;camera.fov=cam.fov;camera.near=mode==='edit'?.9:.09;camera.updateProjectionMatrix();
  if(viewport){camera.projectionMatrix.elements[0]*=-1;renderer.setScissorTest(true);renderer.setViewport(...viewport);renderer.setScissor(...viewport)}else{renderer.setScissorTest(false);renderer.setViewport(0,0,screen.width,screen.height)}
  if(gradeDirty){terrainTex.needsUpdate=true;gradeDirty=false}uni.climate.value.fromArray(skySettings());uni.tilt.value.set(roll,pitchLoad);uni.sun.value.fromArray(cam.sun);uni.effects.value.fromArray(cam.effect);
  for(const o of renderables){const m=o.mesh;m.visible=o.show;if(o.show){
@@ -510,7 +544,8 @@ function offlineEngine(){
  if(viewport){gl.enable(gl.SCISSOR_TEST);gl.scissor(...viewport);gl.viewport(...viewport)}else{gl.disable(gl.SCISSOR_TEST);gl.viewport(0,0,screen.width,screen.height)}
  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  const f=2*cam.F/H,r=cam.right,v=cam.up,d=cam.dir;
- gl.uniformMatrix4fv(pm,false,[(viewport?-1:1)*f*H/W,0,0,0,0,f,0,0,0,0,-1.00012858,-1,0,0,-.18001157,0]);
+ const editing=mode==="edit";
+ gl.uniformMatrix4fv(pm,false,[(viewport?-1:1)*f*H/W,0,0,0,0,f,0,0,0,0,editing?-1.00128654:-1.00012858,-1,0,0,editing?-1.80115789:-.18001157,0]);
  if(gradeDirty){gl.activeTexture(gl.TEXTURE1);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,640,640,0,gl.RGBA,gl.UNSIGNED_BYTE,gradePixels);gl.activeTexture(gl.TEXTURE0);gradeDirty=false}
  gl.uniform4fv(airLoc,skySettings());gl.uniform2f(tilt,roll,pitchLoad);gl.uniform3fv(cp,cam.eye);gl.uniform3fv(su,cam.sun);gl.uniform4fv(ef,cam.effect);
  for(const o of renderables){if(!o.show)continue;let c=cos(o.a),s=sin(o.a),x=o.x-cam.x,y=o.y-cam.y,z=o.z-cam.z;
@@ -816,7 +851,7 @@ function updatePads(){for(const n of names)$(n).classList.toggle('on',held(n))}
 function release(){keys.clear();touches.clear();updatePads()}
 function tag(text,seconds=1.75){banner=text;bannerTimer=seconds}
 function build(){
- city();heroCar=hero();
+ city();if(inStudio)previewMesh=pack(null,{show:false});heroCar=hero();
  const colors=[0x24898c,0xdd4733,0xf7f1de,0x3863a5,0xb1b5ca,0x6a9a46,0xf38e26,0x713351,0x93bdcd,0xd3422b,0x28384a,0xd6e1e4];
  const mix=['taxi','compact','pickup','sedan','van','sport','suv','box','compact','sedan','suv','pickup','taxi','sport','van','sedan'];
  for(let i=0;i<116;i++)traffic.push(fleetCar(mix[i%mix.length],i<8?colors[i]:pick(colors),i));
@@ -1059,7 +1094,7 @@ function terrainBlock(cx,cz){
  }
 }
 function fillBlock(o,id){
- const oldSeed=seed;shadowTile=o;
+ const oldSeed=seed;shadowTile=o;o.radius=junctionBounds.get(id)||92;
  seed=(Math.imul(id,73856093)^49663611)>>>0;
  terrainBlock(o.cx,o.cz);
  const jobs=meshes.get(id);
@@ -1076,7 +1111,10 @@ function fillBlock(o,id){
    shadow(x+r*.24,z-r*.19,r*2.47,r*1.95);
   }
  }
- for(let obj of customCells.get(id)||[])drawItem(obj);
+ o.itemSpans=new Map();
+ for(let obj of customCells.get(id)||[]){
+  const start=list.length;drawItem(obj);o.itemSpans.set(obj,[start,list.length])
+ }
  o.data=new Float32Array(list);list.length=0;o.rebuild=true;seed=oldSeed
 }
 function rebuildCity(box){
@@ -1123,44 +1161,307 @@ function streamWorld(){
  seed=old
 }
 
-function piece(e,i){
- const a=e.pts[i-1],b=e.pts[i],w=e.w,d=(a.s+b.s)*.5,p=sample(e,d);
- const color=0x635d54,mark=0xe2dac2,wide=w>9.5;
- const pt=(q,h,at)=>curbPoint(at,q,h);
- for(let side of [-1,1]){
-  for(let half=0;half<5;half++){
-   const u=half*.2,v=u+.2,scale=w+.675;
-   face(pt(side*scale*u,-.011,a),pt(side*scale*v,-.011,a),pt(side*scale*v,-.011,b),pt(side*scale*u,-.011,b),color,4,[u,wide?2:1,v,wide?2:1])
+// A junction owns one patch. Each approach ends at a shared row of vertices,
+// and each sidewalk follows the same chain of points as the asphalt.
+const lip=.16,walkWidth=3.75,laneSteps=10,baseRoad=-.011;
+function section(link,d){
+ const e=link.e,q=sample(e,link.dir>0?d:e.length-d,0,link.dir);
+ const n=hypot(q.tx,q.tz);q.tx/=n;q.tz/=n;return q
+}
+function verge(link,d,side,extra=0){
+ const p=section(link,d),w=link.e.w+lip+extra;
+ return {x:p.x-side*p.tz*w,z:p.z+side*p.tx*w,nx:-side*p.tz,nz:side*p.tx,tx:p.tx,tz:p.tz}
+}
+function arcJoin(a,b,angle){
+ // Intersect the offset curves to find a fillet tangent to both shoulders.
+ const radius=angle<.8?5.25:6.2;
+ const arc=[];
+ if(angle<2.66){
+  let t=0,u=0,solved=false;
+  const A=a.e.w+lip+radius,B=b.e.w+lip+radius;
+  t=(B+A*cos(angle))/sin(angle);u=(A+B*cos(angle))/sin(angle);
+  for(let k=0;k<16;k++){
+   const p=verge(a,t,1,radius),q=verge(b,u,-1,radius);
+   const x=q.x-p.x,z=q.z-p.z;
+   if(hypot(x,z)<.00001){solved=true;break}
+   const f=verge(a,t+.02,1,radius),g=verge(b,u+.02,-1,radius);
+   const ax=(f.x-p.x)*50,az=(f.z-p.z)*50,bx=(g.x-q.x)*50,bz=(g.z-q.z)*50,det=ax*bz-az*bx;
+   if(abs(det)<.001)break;
+   t=clamp(t+(x*bz-z*bx)/det,0,a.e.length*.57);
+   u=clamp(u+(x*az-z*ax)/det,0,b.e.length*.57)
   }
-  if(!otherLane(p,e,.7)){
-   ribbon(a,b,side*.09,side*.22,.045,0xe9b652,3)
-  }
-  if(wide&&i%2&&!otherLane(sample(e,d,w*side*.49),e))ribbon(a,b,(w*.49-.098)*side,(w*.49+.098)*side,.055,mark,3);
-  if(otherLane(sample(e,d,w*side),e,2.6))continue;
-  const strip=(q,r,h,c,m=0)=>ribbon(a,b,side*q,side*r,h,c,m);
-  const wallAt=(q,l,h,c)=>fascia(a,b,q*side,l,h,c);
-  strip(w-.52,w-.32,.055,0xe1dec3,3);
-  strip(w-.25,w+.31,.021,0x4b483d);strip(w+.16,w+.64,.183,0xb7b099);
-  wallAt(w+.16,-.32,.18,0x827561);
-  let region=district(p.x,p.z),edgeWater=!onLand(p.x-p.tz*side*(w+8),p.z+p.tx*side*(w+8));
-  let rail=edgeWater||e.w>12.5||region==='NORTH RIDGE'||region==='BAY BRIDGE';
-  strip(w+.61,w+(rail?2.37:4.38),.154,i%5?0xa99f8b:0xa19987);wallAt(w+(rail?2.37:4.38),-.82,.16,0x8c846b);
-  if(rail){
-   wallAt(w+1.21,.51,.947,0x9b9988);strip(w+1.21,w+1.42,.95,0xcac3a9);
-   wallAt(w+1.2,.57,.625,0x616354);
-   let t=curbPoint(a,(w+1.32)*side,0);box(t[0],0,t[2],.17,.95,.16,0x585746);
-   if(i%3===0)box(t[0],.959,t[2],.21,.123,.21,0xffac2a,3)
-  }else if(region==='STADIUM'||region==='ALDER HILLS'||region==='WEST BEACH'){
-   wallAt(w+3.44,.107,.98,0x645d48);strip(w+3.36,w+4.25,1,0xa79b7c);
-   wallAt(w+3.37,.88,1,0x8e8267);wallAt(w+3.56,.97,1.52,0x3b4527);
-   strip(w+3.56,w+4.21,1.522,0x5c602c)
-  }
-  if(edgeWater||e.kind==='bridge'){
-   wallAt(w+1.99,-4,.095,0x58554a);strip(0,w+2,-.078,0x524d45)
+  if(solved){
+   const C=verge(a,t,1,radius),P=verge(a,t,1),Q=verge(b,u,-1);
+   const start=atan2(P.nz,P.nx),bend=wrap(atan2(Q.nz,Q.nx)-start);
+   const steps=max(3,Math.ceil(abs(bend)*radius/1.18));
+   arc.push(P);
+   for(let j=1;j<steps;j++){
+    const v=start+bend*j/steps,nx=cos(v),nz=sin(v);
+    arc.push({x:C.x-radius*nx,z:C.z-radius*nz,nx,nz})
+   }
+   arc.push(Q);
+   return {t,u,arc}
   }
  }
- if(i%13===7&&!otherLane(p,e,6)){
-  let side=i%2?-1:1,Q=sample(e,d,(w+1.65)*side);
+ // Opposite legs of a T often line up, with a small change of width.
+ const t=8,u=8,P=verge(a,t,1),Q=verge(b,u,-1),d=dist(P,Q)/3;
+ for(let j=0;j<=8;j++){
+  let v=j/8,r=1-v,k=v*v*(3-2*v),f=3*r*r*v*d,g=3*r*v*v*d;
+  let x=lerp(P.x,Q.x,k)-f*P.tx-g*Q.tx,z=lerp(P.z,Q.z,k)-f*P.tz-g*Q.tz;
+  let dx=6*r*v*(Q.x-P.x)-3*r*(1-3*v)*d*P.tx-3*v*(2-3*v)*d*Q.tx;
+  let dz=6*r*v*(Q.z-P.z)-3*r*(1-3*v)*d*P.tz-3*v*(2-3*v)*d*Q.tz;
+  let n=hypot(dx,dz);arc.push({x,z,nx:dz/n,nz:-dx/n})
+ }
+ return {t,u,arc,straight:true}
+}
+function planJunction(p){
+ const arms=p.links.map(l=>{let q=section(l,0);return {...l,angle:atan2(q.tz,q.tx),cut:0}}).sort((a,b)=>a.angle-b.angle);
+ const corners=[];
+ for(let i=0;i<arms.length;i++){
+  const a=arms[i],b=arms[(i+1)%arms.length],angle=(b.angle-a.angle+TAU)%TAU;
+  const join=arcJoin(a,b,angle);
+  a.cut=max(a.cut,join.t);b.cut=max(b.cut,join.u);
+  corners.push({...join,a,b,angle})
+ }
+ const region=district(p.x,p.z),urban=['DOWNTOWN','ALDER HILLS','STADIUM','WEST BEACH'].includes(region);
+ const signal=urban&&corners.every(c=>c.angle>.98)&&arms.every(a=>a.e.w<12.5);
+ for(let a of arms){
+  a.cut+=1.5;
+  a.e[a.dir>0?'from':'to']={cut:a.cut,signal}
+ }
+ return {p,arms,corners,signal}
+}
+
+// Build the curb chain and polygon in the same order, using identical seam coordinates.
+function perimeter(plan){
+ const ring=[],borders=[];
+ for(const {a,b,arc,t,u} of plan.corners){
+  const p=section(a,a.cut),width=a.e.w+lip;
+  for(let i=0;i<laneSteps;i++){
+   const side=width*(2*i/laneSteps-1);
+   ring.push({x:p.x-p.tz*side,z:p.z+p.tx*side})
+  }
+  const curve=[];
+  const na=Math.ceil((a.cut-t)/3.3),nb=Math.ceil((b.cut-u)/3.3);
+  for(let i=0;i<na;i++)curve.push(verge(a,lerp(a.cut,t,i/na),1));
+  curve.push(...arc);
+  for(let i=1;i<=nb;i++)curve.push(verge(b,lerp(u,b.cut,i/nb),-1));
+  for(let j=0;j<curve.length-1;j++)ring.push(curve[j]);
+  borders.push(curve)
+ }
+ return {ring,borders}
+}
+function area2(a,b,c){return (b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x)}
+function tileJunction(ring){
+ // Constrained ears keep both the concave corners and all collinear mouth vertices.
+ const v=ring.slice(),out=[];
+ const refine=(a,b,c)=>{
+  const ab=dist(a,b),bc=dist(b,c),ca=dist(c,a);
+  if(max(ab,bc,ca)<4.64){out.push([a,b,c]);return}
+  if(bc>=ab&&bc>=ca)[a,b,c]=[b,c,a];
+  else if(ca>=ab)[a,b,c]=[c,a,b];
+  const m={x:(a.x+b.x)*.5,z:(a.z+b.z)*.5};
+  refine(a,m,c);refine(m,b,c)
+ };
+ while(v.length>3){
+  let pick=-1,best=0;
+  for(let i=0,n=v.length;i<n;i++){
+   const a=v[(i+n-1)%n],b=v[i],c=v[(i+1)%n],s=area2(a,b,c);
+   if(s<=1e-7)continue;
+   const score=s/(dist(a,c)**2+dist(a,b)**2+dist(b,c)**2);
+   if(score<=best)continue;
+   let inside=false;
+   for(const q of v){
+    if(q===a||q===b||q===c)continue;
+    if(area2(a,b,q)>=-1e-7&&area2(b,c,q)>=-1e-7&&area2(c,a,q)>=-1e-7){inside=true;break}
+   }
+   if(!inside){best=score;pick=i}
+  }
+  if(pick<0)throw Error('Invalid junction boundary');
+  const n=v.length;
+  refine(v[(pick+n-1)%n],v[pick],v[(pick+1)%n]);v.splice(pick,1)
+ }
+ refine(...v);
+ return out
+}
+function edgeFrame(p,w,sign){
+ return {x:p.x-p.tz*sign*w,z:p.z+p.tx*sign*w,nx:-p.tz*sign,nz:p.tx*sign}
+}
+function vergePoint(p,u,y){return [p.x+p.nx*u,y,p.z+p.nz*u]}
+function sidewalk(a,b,style,sa,sb,i){
+ const strip=(l,r,h,k,c)=>face(vergePoint(a,l,h),vergePoint(a,r,h),vergePoint(b,r,k),vergePoint(b,l,k),c);
+ const wall=(q,y,z,u,v,c)=>face(vergePoint(a,q,y),vergePoint(b,q,u),vergePoint(b,q,v),vergePoint(a,q,z),c);
+ const cap=(p,l,r,h,y,c)=>face(vergePoint(p,l,h),vergePoint(p,r,h),vergePoint(p,r,y),vergePoint(p,l,y),c);
+ const water=style===3,guard=style>1;
+ const A=.172*sa+.016,B=.172*sb+.016;
+ // Continuous vertical fascia and curb cap. The ramp at a crosswalk drops to the asphalt.
+ wall(0,baseRoad,A,baseRoad,B,0x817664);
+ strip(0,.44,A,B,0xc5bda4);
+ wall(.44,A-.024,A,B-.024,B,0x978d76);
+ strip(.44,walkWidth,A-.024,B-.024,i%5?0xa99f8b:0xa19987);
+ wall(walkWidth,water?-6:-1.35,A-.024,water?-6:-1.35,B-.024,0x857966);
+ if(guard){
+  wall(1.04,.51,.95,.51,.95,0xa19f91);strip(1.04,1.28,.95,.95,0xcac3a9);
+  wall(1.28,.51,.95,.51,.95,0x858477);
+  wall(1,.57,.625,.57,.625,0x616354);
+  const t=vergePoint(a,1.16,0);box(t[0],0,t[2],.17,.95,.16,0x585746);
+  if(i%3===0)box(t[0],.959,t[2],.21,.123,.21,0xffac2a,3)
+ }else if(style===1){
+  wall(2.94,.12,.94,.12,.94,0x645d48);strip(2.9,3.68,.94,.94,0xaa9e84);
+  wall(3.68,.12,.94,.12,.94,0x776854);wall(3.03,.94,1.4,.94,1.4,0x3b4527);
+  strip(3.03,3.61,1.4,1.4,0x5c602c);wall(3.61,.94,1.4,.94,1.4,0x455128)
+ }
+}
+function stopEnd(p,style){
+ const cap=(l,r,h,y,c)=>face(vergePoint(p,l,h),vergePoint(p,r,h),vergePoint(p,r,y),vergePoint(p,l,y),c);
+ if(style===1){cap(2.94,3.68,.12,.94,0x867761);cap(3.03,3.61,.94,1.4,0x435328)}
+ if(style>=2){
+  cap(1.04,1.28,.51,.95,0x99998e);
+  const t=vergePoint(p,1.16,0);box(t[0],0,t[2],.32,1.01,.32,0x59574a);box(t[0],1.01,t[2],.32,.13,.32,0xffbf39,3)
+ }
+}
+function sidewalkStyle(p,w,side){
+ const region=district(p.x,p.z);
+ if(!onLand(p.x-p.tz*side*(w+6),p.z+p.tx*side*(w+6)))return 3;
+ if(w>12.5||region==='NORTH RIDGE'||region==='BAY BRIDGE')return 2;
+ return region==='STADIUM'||region==='ALDER HILLS'||region==='WEST BEACH'?1:0
+}
+// At open forks, carry the edge stripe around the curb and extend the center
+// line only as far as the start of the turn area. No paint geometry sits above the road.
+function mapGuides(plan,tris,borders){
+ if(plan.signal)return;
+ const edges=[];
+ for(const curve of borders)for(let i=1;i<curve.length;i++){
+  const p=curve[i-1],b=curve[i],dx=b.x-p.x,dz=b.z-p.z;
+  edges.push({p,dx,dz,inv:1/(dx*dx+dz*dz)})
+ }
+ const limits=new Map();
+ for(const a of plan.arms){
+  if(a.cut<23)continue;
+  let s=a.cut;
+  for(;s>15;s-=.5)if(otherLane(section(a,s),a.e,3.4))break;
+  if(a.cut-s>4)limits.set(a.e,{s:s+1,dir:a.dir})
+ }
+ const curbDistance=q=>{
+  if(q.curb!==undefined)return q.curb;
+  let best=64;
+  for(const {p,dx,dz,inv} of edges){
+   const x=q.x-p.x,z=q.z-p.z,t=clamp((x*dx+z*dz)*inv);
+   best=min(best,(x-dx*t)**2+(z-dz*t)**2)
+  }
+  return q.curb=sqrt(best)
+ };
+ for(const triangle of tris){
+  const [a,b,c]=triangle;
+  const x=(a.x+b.x+c.x)/3,z=(a.z+b.z+c.z)/3;
+  const e=limits.size?nearest(x,z)?.e:null,limit=limits.get(e);
+  for(const p of triangle)curbDistance(p);
+  if(!limit)continue;
+  triangle.uv=triangle.map(p=>{
+   const q=nearest(p.x,p.z,e);
+   if(!q)return [90,-100];
+   return [q.side,(limit.dir>0?q.s:e.length-q.s)-limit.s]
+  })
+ }
+}
+function drawJunctionRoad(tris,signal){
+ const n=[0,1,0];
+ for(const t of tris)for(let i=0;i<3;i++){
+  const p=t[i],uv=t.uv?.[i];
+  point([p.x,baseRoad,p.z],n,[signal?0:-1,0,p.curb||0],4,uv?uv[0]:20,uv?uv[1]:-1)
+ }
+}
+
+function junctionGeometry(plan){
+ const {ring,borders}=perimeter(plan),tris=tileJunction(ring);
+ mapGuides(plan,tris,borders);
+ const {p}=plan;
+ protectJunction(tris,borders);
+ const id=cellOf(p.x,p.z),center={x:floor(p.x/94)*94+47,z:floor(p.z/94)*94+47};
+ junctionBounds.set(id,max(junctionBounds.get(id)||92,...ring.map(q=>dist(center,q)+5)));
+ junctionAreas.push({p,radius:max(...ring.map(q=>dist(q,p))),outline:ring.map(q=>[q.x,q.z])});
+ cell(p.x,p.z,()=>{
+  drawJunctionRoad(tris,plan.signal);
+  for(let k=0;k<borders.length;k++){
+   const curve=borders[k],{a,b}=plan.corners[k];
+   const start=plan.signal?0:sidewalkStyle(section(a,a.cut),a.e.w,1);
+   const end=plan.signal?0:sidewalkStyle(section(b,b.cut),b.e.w,-1);
+   const style=start===end?start:start>=2&&end>=2?max(start,end):0;
+   borderChange(curve[0],start,style);
+   for(let j=1;j<curve.length;j++)sidewalk(curve[j-1],curve[j],style,1,1,j);
+   borderChange(curve[curve.length-1],style,end)
+  }
+  if(plan.signal){
+   const axis=plan.arms.reduce((a,b)=>a.e.w>b.e.w?a:b);
+   for(const a of plan.arms)signalMast(a,abs(wrap(a.angle-axis.angle-PI))<.59||a===axis)
+  }
+ })
+}
+function signalMast(l,go){
+ // Signal heads face only the approaching (right-hand) carriageway.
+ const p=section(l,l.cut+.27),s=l.e.w+1.47;
+ oriented(p,()=>{
+  box(-s,0,0,.21,6.45,.21,0x383a34);
+  box(-s*.59,6.38,0,s*.82,.22,.22,0x3a3932);
+  const lightAt=x=>{
+   box(x,5.1,0,.54,1.32,.41,0x242522,0,true);
+   for(let j=0;j<3;j++)fan(x,5.33+j*.41,-.226,.147,.147,go&&j===0?0x66f395:!go&&j===2?0xff4032:0x161b19,3,8)
+  };
+  if(l.e.w>9.5){lightAt(-l.e.w*.74);lightAt(-l.e.w*.27)}
+  else lightAt(-l.e.w*.49)
+ })
+}
+
+
+// Check footprints against real corner returns as well as the centerline corridors.
+const junctionAreas=[];
+function nearJunction(x,z,r){
+ for(const {p,radius,outline} of junctionAreas){
+  if(abs(x-p.x)>radius+r||abs(z-p.z)>radius+r)continue;
+  if(inside(outline,x,z))return true;
+  for(let i=0,j=outline.length-1;i<outline.length;j=i++){
+   const a=outline[j],b=outline[i],dx=b[0]-a[0],dz=b[1]-a[1],tx=x-a[0],tz=z-a[1];
+   const k=clamp((tx*dx+tz*dz)/max(1e-8,dx*dx+dz*dz));
+   if((tx-k*dx)**2+(tz-k*dz)**2<r*r)return true
+  }
+ }
+ return false
+}
+function borderChange(p,before,after){
+ if(before===after||before>=2&&after>=2)return;
+ if(before)stopEnd(p,before);
+ if(after)stopEnd(p,after)
+}
+
+
+// The shader paints the stripe pattern in road metres, on the actual road triangles.
+// Signed distances to each end also tell the shader whether there is a crosswalk there.
+function roadRow(e,s){
+ const p=section({dir:1,e},s);
+ const from=s-e.from.cut,to=e.length-e.to.cut-s;
+ const near=min(from,to),signal=from<to?e.from.signal:e.to.signal;
+ const lipScale=signal?clamp((abs(near-2.1)-1.35)/.7):1;
+ const data=[e.w+lip,(e.from.signal?-1:1)*from,(e.to.signal?-1:1)*to];
+ return {...p,from,to,data,lipScale}
+}
+function piece(e,a,b,i,count){
+ const w=e.w+lip,d=(a.s+b.s)*.5,p=sample(e,d);
+ const v=(row,j)=>{
+  const q=(2*j/laneSteps-1)*w;
+  point(curbPoint(row,q,baseRoad),[0,1,0],row.data,4,q,row.s)
+ };
+ for(let j=0;j<laneSteps;j++){
+  v(a,j);v(a,j+1);v(b,j+1);v(a,j);v(b,j+1);v(b,j)
+ }
+ for(let side of [-1,1]){
+  const A=edgeFrame(a,w,side),B=edgeFrame(b,w,side);
+  const styleAt=q=>(q.from<6&&e.from.signal)||(q.to<6&&e.to.signal)?0:sidewalkStyle(q,e.w,side);
+  const style=styleAt(a);
+  sidewalk(A,B,style,a.lipScale,b.lipScale,i);
+  borderChange(B,style,styleAt(b));
+ }
+ if(i%17===7&&min(a.from,b.to)>8&&!otherLane(p,e,6)){
+  let side=i%2?-1:1,Q=sample(e,d,(e.w+1.93)*side);
   if(!otherLane(Q,e,3))oriented(Q,()=>{
    let s=-side;
    box(0,.06,0,.147,8.55,.149,0x39382e);box(0,0,0,.29,1.4,.312,0x535547);
@@ -1173,43 +1474,86 @@ function piece(e,i){
   })
  }
 }
-function layAsphalt(){
- for(let e of roads){
-  for(let i=1;i<e.pts.length;i++){
-   let t=e.pts[i];cell(t.x,t.z,()=>piece(e,i))
+// A control point can affect any of the four terrain cells that share it.
+// Rasterize complete road and sidewalk footprints once, before terrain can be edited.
+// Protect every bilinear sample used by the CPU grade lookup and the vertex shader.
+const roadMask=new Uint8Array(640*640);
+function reserveGround(path){
+ if(!inStudio)return;
+ const pad=.45; // cover the short chord error between curved road samples
+ let lo=Infinity,hi=-Infinity;
+ for(const v of path){lo=min(lo,v.z);hi=max(hi,v.z)}
+ for(let j=floor((lo-pad)/UNIT);j<=floor((hi+pad)/UNIT);j++){
+  const z0=j*UNIT-pad,z1=z0+UNIT+2*pad;
+  let x0=Infinity,x1=-Infinity;
+  for(let l=path.length-1,i=0;i<path.length;l=i++){
+   let a=path[l],b=path[i];
+   if(a.z>b.z)[a,b]=[b,a];
+   if(a.z>z1||b.z<z0)continue;
+   const t=(b.x-a.x)/max(.000001,b.z-a.z);
+   const x=a.z>=z0?a.x:a.x+(z0-a.z)*t,y=b.z<=z1?b.x:b.x+(z1-b.z)*t;
+   x0=min(x0,x,y);x1=max(x1,x,y)
   }
-  if(e.length<233)continue;
-  for(let s of [e===edge('EN')?139:e.length-.23*min(e.length,385)]){
-   let t=sample(e,s);
-   if(otherLane(t,e,20))continue;
-   let targets={'NORTH RIDGE':[1,10],'WEST BEACH':[2,3],'STADIUM':[9,3],'DOWNTOWN':[10,11],'ALDER HILLS':[0,9],'SHIPYARD':[11,2],'BAY BRIDGE':[11,10]};
-   let signs=targets[district(t.x,t.z)];
-   cell(t.x,t.z,()=>portal3(e,s,signs[0],signs[1]))
-  }
+  if(x1<x0)continue;
+  const from=gridKey(floor((x0-pad)/UNIT),j),to=gridKey(floor((x1+pad)/UNIT)+2,j);
+  roadMask.fill(1,from,to);roadMask.fill(1,from+640,to+640)
  }
- for(const p of Object.values(nodes))cell(p.x,p.z,()=>{
-  let radius=max(...p.links.map(l=>l.e.w))+.71;
-  for(let j=0;j<24;j++){
-   let a=j*TAU/24,b=(j+1)*TAU/24;
-   face([p.x,-.055,p.z],[p.x+radius*cos(a),-.055,p.z+radius*sin(a)],[p.x+radius*cos(b),-.055,p.z+radius*sin(b)],null,0x5a564d,4)
-  }
-  const l=p.links[0],e=l.e,q=sample(e,l.dir>0?23:e.length-23,0,l.dir);
-  if(!otherLane(q,e,2)){
-   oriented(q,()=>{
-    for(let j=-floor(e.w)+1;j<e.w-1;j++)flat(j,.041,0,.514,2.38,0xbdb497,3)
-   });
-   const sign=sample(e,l.dir>0?24:e.length-24,-(e.w+1.22),l.dir);
-   if(!otherLane(sign,e,3))oriented(sign,()=>{
-    box(0,.15,0,.202,6.67,.194,0x403e33);box(4.31,6.62,0,8.86,.12,.128,0x3a3932);
-    for(let j of [3.12,8.14]){
-     box(j,5.36,0,.52,1.292,.444,0x23241f,0,true);
-     for(let s of [-1,1])for(let k=0;k<3;k++)fan(j,5.59+k*.411,.23*s,.144,.144,k===0?0x61fa91:0x0b1912,3,6)
-    }
-   })
-  }
- })
+}
+function protectJunction(tris,borders){
+ if(!inStudio)return;
+ for(const t of tris)reserveGround(t);
+ const outer=p=>({x:p.x+p.nx*walkWidth,z:p.z+p.nz*walkWidth});
+ for(const curve of borders)for(let i=1;i<curve.length;i++){
+  const a=curve[i-1],b=curve[i];reserveGround([a,b,outer(b),outer(a)])
+ }
+}
+function landWeight(k){
+ if(roadMask[k])return 0;
+ if(roadMask[k-1]||roadMask[k+1]||roadMask[k-640]||roadMask[k+640])return .38;
+ if(roadMask[k-641]||roadMask[k+641]||roadMask[k-639]||roadMask[k+639])return .72;
+ return 1
+}
+function landDots(p,r){
+ const q=nearest(p.x,p.z,null,null,true);
+ if((!q||q.margin>r+18)&&!nearJunction(p.x,p.z,r+16))return;
+ ctx.save();ctx.shadowBlur=0;ctx.fillStyle='#fff4a6c9';ctx.beginPath();
+ forDisk(p,r,(i,j,x,z,d)=>{
+  const w=landWeight(gridKey(i,j));
+  if(!w||d>r-.1)return;
+  const a=worldPt(x,z,.7);
+  if(!a)return;
+  const s=clamp(a[2]*.67,.6,2)*w;
+  ctx.moveTo(a[0]+s,a[1]);ctx.arc(a[0],a[1],s,0,TAU)
+ });
+ ctx.fill();ctx.restore()
 }
 
+
+function layAsphalt(){
+ const junctions=Object.values(nodes).map(planJunction);
+ for(const plan of junctions)junctionGeometry(plan);
+ for(const e of roads){
+  const lo=e.from.cut,hi=e.length-e.to.cut;
+  const length=hi-lo,n=Math.ceil((length-14)/4.55);
+  const steps=[lo,lo+.76,lo+3.44,lo+4.4,lo+7];
+  for(let i=1;i<n;i++)steps.push(lo+7+(length-14)*i/n);
+  steps.push(hi-7,hi-4.4,hi-3.44,hi-.76,hi);
+  let a=roadRow(e,lo);
+  for(let i=1;i<steps.length;i++){
+   const x=a,b=roadRow(e,steps[i]),outer=e.w+lip+walkWidth;
+   if(inStudio)reserveGround([edgeFrame(x,outer,1),edgeFrame(x,outer,-1),edgeFrame(b,outer,-1),edgeFrame(b,outer,1)]);
+   cell((x.x+b.x)*.5,(x.z+b.z)*.5,()=>piece(e,x,b,i-1,steps.length-1));
+   a=b
+  }
+  if(e.length<233)continue;
+  const s=e.id==='EN'?139:clamp(e.length-.23*min(e.length,385),lo+24,hi-24);
+  const t=sample(e,s);
+  if(otherLane(t,e,20))continue;
+  const targets={'NORTH RIDGE':[1,10],'WEST BEACH':[2,3],'STADIUM':[9,3],'DOWNTOWN':[10,11],'ALDER HILLS':[0,9],'SHIPYARD':[11,2],'BAY BRIDGE':[11,10]};
+  const signs=targets[district(t.x,t.z)];
+  cell(t.x,t.z,()=>portal3(e,s,signs[0],signs[1]))
+ }
+}
 
 function oriented(p,fn){
  const i=list.length;fn();for(let j=i;j<list.length;j+=12){
@@ -1272,7 +1616,7 @@ function ramp3(id,s,side,dir){
 
 
 let skybox;
-const meshes=new Map();
+const meshes=new Map(),junctionBounds=new Map();
 function cell(x,z,fn){
  const i=floor(x/94),j=floor(z/94),key=i+j*200;
  if(!meshes.has(key))meshes.set(key,{cx:i*94+47,cz:j*94+47,items:[]});
@@ -1575,7 +1919,7 @@ function visibleScene(){
   if(!m.used||!m.data.length){m.show=false;continue}
   if(mode==="edit"){m.show=hypot(m.cx-view.x,m.cz-view.z)<min(498,view.distance*2.1+144);continue}
   const x=m.cx-cam.x,z=m.cz-cam.z,d=x*cam.dir[0]+z*cam.dir[2];
-  m.show=d> -92&&x*x+z*z<(viewport?192:480)**2&&abs(x*cam.right[0]+z*cam.right[2])<tan*d+88*factor
+  m.show=d> -m.radius&&x*x+z*z<(viewport?192:480)**2&&abs(x*cam.right[0]+z*cam.right[2])<tan*d+m.radius*factor
  }
 }
 
@@ -2100,14 +2444,14 @@ function populate(){
  for(let [delta,dir,off] of lineup){
   const along=startAlong+delta;
   if(e.length-along<19)break;
-  trafficStart(traffic[i++],e,along,dir,e.w*(e.w<9.51?.34:off))
+  trafficStart(traffic[i++],e,along,dir,e.w*(e.w<9.51?.48:off))
  }
  const available=roads.filter(r=>r!==e).sort((a,b)=>min(dist(a.a,player),dist(a.b,player))-min(dist(b.a,player),dist(b.b,player)));
  for(;i<traffic.length;i++){
   const c=traffic[i];let lane=available[i%13===0?i%5:i%available.length];
   for(let j=0;j<22;j++){
    if(j>11)lane=pick(available);
-   const s=rand(23,lane.length-21),dir=random()<.5?-1:1,off=lane.w*(lane.w>9.5&&random()<.5?.727:.301);
+   const s=rand(23,lane.length-21),dir=random()<.5?-1:1,off=lane.w*(lane.w<=9.5?.48:random()<.5?.737:.26);
    const p=sample(lane,s,off,dir);
    if(dist(player,p)>25&&clearLot(p,12)){trafficStart(c,lane,s,dir,off);break}
   }
@@ -2132,7 +2476,7 @@ function cruiseFar(v,dt){
   const over=v.s<0?-v.s:v.s-v.edge.length;
   if(!v.link)chooseLane(v);
   v.dir=v.link.dir;v.edge=v.link.e;v.link=null;
-  v.s=v.dir===1?over:v.edge.length-over;v.lane=v.edge.w*(v.edge.w>9.5&&v.lane>5?.727:.302)
+  v.s=v.dir===1?over:v.edge.length-over;v.lane=v.edge.w*(v.edge.w<=9.5?.48:v.lane>5?.737:.26)
  }
  const p=sample(v.edge,v.s,v.lane,v.dir);
  v.x=p.x;v.z=p.z;v.a=p.a;v.spin=v.yaw=v.back=v.stuck=v.shunt=0;v.brk=false;
@@ -2155,7 +2499,7 @@ function maintainFlow(){
   if(!q||q.s<21||q.s>q.e.length-21||dist(player,q)<208)continue;
   const forward=sample(q.e,q.s);
   const dir=(q.tx*forward.tx+q.tz*forward.tz>0?1:-1)*(flowId%3===1?-1:1);
-  const side=q.e.w*(q.e.w>9.5&&flowId%2===0?.714:.303);
+  const side=q.e.w*(q.e.w<=9.5?.48:flowId%2===0?.737:.26);
   const p=sample(q.e,q.s,side,dir);
   if(dist(player,p)<208||!clearLot(p,21))continue;
   trafficStart(source,q.e,q.s,dir,side);flowId++;break
@@ -2217,7 +2561,7 @@ function moveTraffic(v,dt){
  const gap=clamp(v.v*.62+3.8,7,17);
  let t;
  if(rem<gap){
- const l=v.link,s=(v.lane>5?l.e.w*.725:l.e.w*.29);
+ const l=v.link,s=(l.e.w<=9.5?l.e.w*.48:v.lane>5?l.e.w*.725:l.e.w*.26);
  t=sample(l.e,l.dir>0?gap-rem:l.e.length-gap+rem,s,l.dir);
  let h=nearest(v.x,v.z,l.e);
  if(rem<1.7||h&&h.d<q.d&&abs(h.s-(l.dir>0?0:l.e.length))>2){
@@ -2437,8 +2781,8 @@ function step(dt){
   if(!c.live){
    if(!c.cop&&c.respawn<=time&&frameCount%15===c.id%15){
     let lane=pick(roads),d=rand(23,lane.length-22),dir=random()<.5?1:-1;
-    const p=sample(lane,d,lane.w*.34,dir);
-    if(dist(p,player)>228&&clearLot(p))trafficStart(c,lane,d,dir,lane.w*.34)
+    const p=sample(lane,d,lane.w*(lane.w<=9.5?.48:.26),dir);
+    if(dist(p,player)>228&&clearLot(p))trafficStart(c,lane,d,dir,lane.w*(lane.w<=9.5?.48:.26))
    }
    continue
   }
@@ -3230,9 +3574,44 @@ function model(o){
   let a=i*TAU/3;beam([0,29,.7],[sin(a)*10,29+cos(a)*10,.7],.88,0xf8f2e5,0,5,.19)
  }
 }
+// Keep a prop's model variation and its grab point fixed as it moves.
+const itemSeed=o=>o.variant??((Math.floor(o.x*217+o.z*1712)^145029)>>>0);
+let heldProp=null,previewMesh;
+function dropPreview(){
+ if(!heldProp)return;
+ const {block,source,start}=heldProp;
+ if(source===block.data){source.set(previewMesh.data,start);block.dirty=true}
+ previewMesh.show=false;heldProp=null;cursor=null;refresh=true
+}
+function previewAt(e){
+ const o=doc.objects[selected];if(!o||!pointStart)return;
+ if(!heldProp){
+  if(hypot(pointStart.x-e.clientX,pointStart.y-e.clientY)<=4)return;
+  const block=resident.get(cellOf(o.x,o.z)),range=block?.itemSpans?.get(o);
+  if(!range)return;
+  const [start,end]=range,source=block.data;
+  const projected=worldPt(o.x,o.z,0);if(!projected)return;
+  heldProp={block,start,source,o,dx:projected[0]-pointStart.x,dy:projected[1]-pointStart.y};
+  // Only the selected range is hidden. No terrain or street regeneration per frame.
+  previewMesh.data=source.slice(start,end);previewMesh.rebuild=true;
+  source.fill(0,start,end);block.dirty=true;previewMesh.show=true
+ }
+ const p=pointToGround(e.clientX+heldProp.dx,e.clientY+heldProp.dy);
+ cursor={x:roundTo(p.x),z:roundTo(p.z)};
+ previewMesh.x=cursor.x-o.x;previewMesh.z=cursor.z-o.z;refresh=true
+}
+function moveError(o){
+ const why=checkPlacement(o.x,o.z,radiusOf(o));
+ if(why)return why;
+ // Hand placement permits tight groups. Avoid coincident models at the exact same spot.
+ if(doc.objects.some((b,i)=>i!==selected&&b.type===o.type&&dist(b,o)<.1))return 'Already occupied';
+ return ''
+}
+
+
+
 function drawItem(o){
- const b=list.length;
- seed=(Math.floor(o.x*217+o.z*1712)^145029)>>>0;
+ seed=itemSeed(o);
  const r=radiusOf(o);
  shadow(o.x+r*.15,o.z-r*.23,r*2.66,r*2.15);
  const idx=list.length;
@@ -3244,7 +3623,7 @@ function drawItem(o){
 }
 
 
-let tool='move',item='',brush=39,gradeBrush=64,objectSize=1,rotation=0,roadLock=false;
+let tool='move',item='',brush=39,gradeBrush=64,objectSize=1,rotation=0,roadLock=true;
 const roundTo=x=>Math.round(x*100)/100;
 const gradeTools=['rise','dip','level','bankL','bankR','original'];
 const earth=['raise','lower','flat','smooth'];
@@ -3291,11 +3670,11 @@ function sculpt(points,r){
  for(let p of points){
   forDisk(p,r,(i,j,x,z,d,dx,dz)=>{
    let k=gridKey(i,j),m=laneAt(x,z);
-   if(!isRoad&&roadLock&&m<10)return;
+   if(!isRoad&&roadLock&&roadMask[k])return;
    const f=clamp(1-d/r),w=f*f*(3-2*f);
    let t=doc.land[k]||[0,'',0],old=t[0],val=old,near=m<11;
    const n=natural(x,z);
-   const factor=!isRoad&&roadLock?clamp((m-10)/17):1;
+   const factor=!isRoad&&roadLock?landWeight(k):1;
    const a=near?min(4,r*.092):min(8,r*.159);
    if(item==='raise'||item==='rise')val+=isRoad?min(r*.084,6):a;
    if(item==='lower'||item==='dip')val-=isRoad?min(r*.084,6):a;
@@ -3315,7 +3694,7 @@ function sculpt(points,r){
  // Limit abrupt slopes along a street and feather the shoulders into steeper ground.
  for(let pass=0;pass<4;pass++){
   for(let {i,j,t} of changes.values()){
-   if(roadLock&&!isRoad&&laneAt(i*UNIT,j*UNIT)<10)continue;
+   if(roadLock&&!isRoad&&roadMask[gridKey(i,j)])continue;
    const k=gridKey(i,j),v=sampleH(k),n=[sampleH(k+1),sampleH(k-1),sampleH(k+640),sampleH(k-640)];
    const limit=laneAt(i*UNIT,j*UNIT)<12?1.78:5.5;
    let hi=min(...n)+limit,lo=max(...n)-limit;
@@ -3329,9 +3708,9 @@ function groundOK(x,z){
  return t?t!=='water':onLand(x,z)&&!lake(x,z)
 }
 function checkPlacement(x,z,r){
- if(!groundOK(x,z))return 'Choose dry ground';
+ if(abs(x)>2200||abs(z)>2200||!groundOK(x,z))return 'Choose dry ground';
  const q=nearest(x,z,null,null,true);
- if(q&&q.margin<r+2.7)return 'Keep the street clear';
+ if((q&&q.margin<r+2.7)||nearJunction(x,z,r+2.54))return 'Keep the street clear';
  if(r>8)for(let i=0;i<8;i++){
   const a=i*TAU/8,X=x+r*cos(a),Z=z+r*sin(a),b=nearest(X,Z,null,null,true);
   if(b&&b.margin<2.4)return 'Keep the street clear';
@@ -3398,7 +3777,7 @@ function paint(points){
    else if(item==='custom')return;
    else if(item==='regrow')a[2]=doc.empty?-1:0;
    else if(groundColors[item]){
-    if(laneAt(x,z)<10)return;
+    if(roadMask[k]||laneAt(x,z)<10)return;
     a[1]=item;if(item==='water')a[2]=1
    }
    spot(a,i,j,a[0])
@@ -3413,7 +3792,10 @@ function paint(points){
   }
  }
  seed=baseSeed;
- if(before===makeSave()){note('No change here');return}
+ if(before===makeSave()){
+  const locked=tool==='terrain'&&roadLock&&earth.includes(item)&&roadMask[keyAt(last.x,last.z)];
+  note(locked?'Road protected. Move onto land or enlarge the brush.':'No change here');return
+ }
  const xs=points.map(p=>p.x),zs=points.map(p=>p.z);
  const bounds={x0:min(...xs)-r,z0:min(...zs)-r,x1:max(...xs)+r,z1:max(...zs)+r};
  commit(before,bounds);
@@ -3505,7 +3887,7 @@ function choose(t,id){
  }
  selectItem(item,true);
  if(t==='roads')note('Drag along a street to change its grade.',1950);
- if(t==='terrain')note('Drag to sculpt. Roads follow unless locked.',2400);
+ if(t==='terrain')note(roadLock?'Land only · Dots show editable ground near roads':'Sculpting land and roads',2100);
  if(t==='zones')note('Stamp a district over the existing scenery.',2100);
  if(t==='build'||t==='props')note('Drag to preview. Release to place.',2100);
  if(t==='erase')note('Clear scenery or restore the original terrain.',2100);
@@ -3534,8 +3916,15 @@ function selectItem(k,init=false){
   let range=document.createElement('input');range.type='range';range.setAttribute('aria-label','Brush radius');range.min=road?35:z?44:12;range.max=road?155:z?145:105;range.value=editRadius();
   range.oninput=()=>{if(road)gradeBrush=+range.value;else brush=+range.value;k0.textContent=editRadius()+' m';refresh=true};opts.append(range);
   if(tool==='terrain'&&earth.includes(item)){
-   let l=button('lock','Lock road height',()=>{roadLock=!roadLock;selectItem(k);note(roadLock?'Road heights locked':'Roads follow terrain')});
-   l.setAttribute('aria-pressed',String(roadLock))
+   for(const protect of [true,false]){
+    const b=button(protect?'lock':'roads',protect?'Lock road height':'Include roads',()=>{
+     roadLock=protect;selectItem(k);
+     note(protect?'Land only · Road heights and banks protected':'Brush affects land and roads',1450)
+    });
+    b.dataset.scope=protect?'land':'both';
+    b.append(document.createTextNode(protect?'Land only':'Include roads'));
+    b.setAttribute('aria-pressed',String(roadLock===protect))
+   }
   }
  }
  refresh=true
@@ -3617,6 +4006,7 @@ function cursorUI(){
  }
  if(!road||!bad){
   ringAt(q,r,col,col+'25');
+  if(tool==='terrain'&&earth.includes(item)&&roadLock)landDots(q,r);
   if(road||single){
    const a=road?heading(q.tx,q.tz):snapAngle(q.x,q.z)+rotation;
    const s=road?min(20,r*.5):r*.8;
@@ -3657,6 +4047,7 @@ function itemHit(x,y){
  return best
 }
 function clearSelected(){
+ dropPreview();
  if(selected<0)return;
  selected=-1;
  $('optionsEdit').hidden=true;$('optionsEdit').classList.remove('selected');
@@ -3682,9 +4073,9 @@ function selectPlaced(i){
 }
 function revise(delta){
  const i=selected,o=doc.objects[i];if(!o)return;
- const v={...o,...delta},r=radiusOf(v),m=checkPlacement(v.x,v.z,r);
+ dropPreview();
+ const v={...o,...delta},r=max(radiusOf(v),radiusOf(o)),m=moveError(v);
  if(m){note(m);return}
- if(doc.objects.some((b,j)=>j!==i&&dist(b,v)<(r+radiusOf(b))*.79)){note('Another object is in the way');return}
  const orig=makeSave();doc.objects[i]=v;
  commit(orig,{x0:min(v.x,o.x)-r,z0:min(v.z,o.z)-r,x1:max(v.x,o.x)+r,z1:max(v.z,o.z)+r});
  selectPlaced(i)
@@ -3692,7 +4083,7 @@ function revise(delta){
 function drawSelection(){
  const o=doc.objects[selected];if(!o)return;
  const p=cursor||o,r=radiusOf(o);
- const c=checkPlacement(p.x,p.z,r)?'#ff6054':'#ffdc32';
+ const c=moveError({...o,x:p.x,z:p.z})?'#ff6054':'#ffdc32';
  ringAt(p,r,c,c+'35');
  const point=worldPt(p.x,p.z,1);
  if(point){
@@ -3725,7 +4116,7 @@ function previewCars(){
   const p=sample(e,j+17);
   if(dist(p,view)>410)continue;
   const index=previews.length;
-  previews.push(sample(e,j+17,e.w*(index%3?.26:.69),index%2?1:-1))
+  previews.push(sample(e,j+17,e.w*(e.w<=9.5?.48:index%3?.26:.73),index%2?1:-1))
  }
  previews.sort((a,b)=>dist(a,view)-dist(b,view));previews.length=min(previews.length,traffic.length);
  startY={x:view.x,z:view.z}
@@ -3748,6 +4139,7 @@ function goDrive(){
  refresh=true;start()
 }
 function cancelGesture(){
+ dropPreview();pointStart=null;
  stroke=[];cursor=null;gesture=null;dragMode='';pointers.clear();refresh=true
 }
 function editControls(){
@@ -3778,9 +4170,9 @@ function editControls(){
  surface.addEventListener('pointerdown',e=>{
   if(mode!=='edit'||pointers.size>=2)return;
   e.preventDefault();surface.setPointerCapture(e.pointerId);pointers.set(e.pointerId,xy(e));
-  if(pointers.size===2){gesture=metric();pointStart=null;stroke=[];cursor=null;dragMode='pinch';refresh=true;return}
+  if(pointers.size===2){dropPreview();gesture=metric();pointStart=null;stroke=[];cursor=null;dragMode='pinch';refresh=true;return}
   dragMode=e.button===2||e.altKey?'orbit':tool==='move'||tool==='sky'||compareData||e.shiftKey?'pan':'paint';
-  pointStart=xy(e);if(tool==='move'&&selected>=0&&itemHit(e.clientX,e.clientY)===selected)dragMode='moveItem';
+  pointStart=xy(e);if(dragMode==='pan'&&!e.shiftKey&&tool==='move'&&selected>=0&&itemHit(e.clientX,e.clientY)===selected)dragMode='moveItem';
   if(dragMode==='paint'){note('');stroke=[];extend(pointToGround(e.clientX,e.clientY))}
  });
  surface.addEventListener('pointermove',e=>{
@@ -3791,19 +4183,25 @@ function editControls(){
    view.distance*=gesture.length/b.length;view.yaw-=wrap(b.angle-gesture.angle);gesture=b;cameraChanged()
   }else if(dragMode==='pan')shift(dx,dy);
   else if(dragMode==='orbit'){view.yaw-=dx*.009;view.angle+=dy*.007;cameraChanged()}
-  else if(dragMode==='moveItem'){cursor=pointToGround(e.clientX,e.clientY);refresh=true}
+  else if(dragMode==='moveItem')previewAt(e);
   else if(dragMode==='paint')extend(pointToGround(e.clientX,e.clientY))
  });
  const up=e=>{
   if(!pointers.has(e.pointerId))return;
   if(e.type==='pointerup'&&pointStart&&tool==='move'&&!compareData){
-   if(dragMode==='moveItem'&&dist2(pointStart,xy(e))>5){const p=pointToGround(e.clientX,e.clientY);revise({x:roundTo(p.x),z:roundTo(p.z)})}
+   if(dragMode==='moveItem'&&e.clientX>0&&e.clientY>0&&e.clientX<W&&e.clientY<H){
+    previewAt(e);
+    if(heldProp){
+     const p=cursor,o=heldProp.o;dropPreview();
+     if(doc.objects[selected]===o&&dist(p,o)>.02)revise({...p,variant:itemSeed(o)})
+    }
+   }
    else if(dragMode==='pan'&&dist2(pointStart,xy(e))<6){const i=itemHit(e.clientX,e.clientY);selectPlaced(i);if(i>=0)note('Drag the selected item to move it',1600)}
   }
   if(dragMode==='paint'&&e.type==='pointerup'&&e.clientY>0&&e.clientY<H&&e.clientX>0&&e.clientX<W){
    extend(pointToGround(e.clientX,e.clientY),true);paint(stroke)
   }
-  pointers.delete(e.pointerId);cursor=null;stroke=[];gesture=null;dragMode=pointers.size?'pan':'';
+  dropPreview();pointers.delete(e.pointerId);cursor=null;stroke=[];gesture=null;dragMode=pointers.size?'pan':'';
   refresh=true
  };
  for(const ev of ['pointerup','pointercancel','lostpointercapture'])surface.addEventListener(ev,up);
@@ -3833,7 +4231,9 @@ function checked(data){
  }
  for(let o of data.objects){
   if(!o||typeof o.type!=='string'||!Object.hasOwn(footprints,o.type)||![o.x,o.z,o.size,o.a].every(Number.isFinite)||abs(o.x)>2200||abs(o.z)>2200||o.size<.5||o.size>1.75)throw Error('Invalid item');
-  next.objects.push({x:o.x,z:o.z,type:o.type,size:o.size,a:o.a})
+  const item={x:o.x,z:o.z,type:o.type,size:o.size,a:o.a};
+  if(Number.isInteger(o.variant)&&o.variant>=0&&o.variant<=4294967295)item.variant=o.variant;
+  next.objects.push(item)
  }
  return next
 }
@@ -3940,7 +4340,7 @@ function fileDialog(){
 function helpDialog(){
  showSheet('Studio guide');
  grid([['full','Full screen',()=>{hideSheet();$('full').click()}],['layers',showStats?'Hide statistics':'Show statistics',()=>{showStats=!showStats;$('statsEdit').hidden=!showStats;hideSheet()}]]);
- $('contents').insertAdjacentHTML('beforeend','<p><b>Camera</b> &nbsp; Drag in Pan mode. Use two fingers in any tool to pan, pinch and rotate. Tap the layer arrow on the right to tilt. Tap the map to jump anywhere.</p><p><b>Paint</b> &nbsp; Drag a brush, then lift to apply. Use the slider for the radius. Buildings replace nearby scenery. The arrows adjust the size and rotation of your next placement. In Pan, tap an item you added to move, rotate, resize or delete it.</p><p><b>Roads</b> &nbsp; The routes stay fixed. Terrain lifts streets unless you tap the lock. Paint along a street to grade it. Bank L lowers the left edge in the arrow direction. Repeat for a steeper bank. Reset restores the original grade.</p><p><b>Erase</b> &nbsp; Clear removes scenery. My items only removes additions. Regrow brings back original scenery. Restore also undoes terrain changes in the brush.</p><p><b>Compare</b> &nbsp; Tap the split image to see the original city. Test drive starts on the nearest street. Tap Studio to return.</p>')
+ $('contents').insertAdjacentHTML('beforeend','<p><b>Camera</b> &nbsp; Drag in Pan mode. Use two fingers in any tool to pan, pinch and rotate. Tap the layer arrow on the right to tilt. Tap the map to jump anywhere.</p><p><b>Paint</b> &nbsp; Drag a brush, then lift to apply. Use the slider for the radius. Buildings replace nearby scenery. The arrows adjust the size and rotation of your next placement. In Pan, tap an item you added and drag it to move. A red ring means it will return to its original spot. Use the controls to rotate, resize or delete it.</p><p><b>Roads</b> &nbsp; The routes stay fixed. Terrain starts in Land only. Use Raise, Lower, Level or Smooth to shape the ground around fixed streets. The dots show editable ground near a road. Pick Include roads to change their height too. Paint along a street to grade it. Bank L lowers the left edge in the arrow direction. Repeat for a steeper bank. Reset restores the original grade.</p><p><b>Erase</b> &nbsp; Clear removes scenery. My items only removes additions. Regrow brings back original scenery. Restore also undoes terrain changes in the brush.</p><p><b>Compare</b> &nbsp; Tap the split image to see the original city. Test drive starts on the nearest street. Tap Studio to return.</p>')
 }
 function adjustSky(){
  
